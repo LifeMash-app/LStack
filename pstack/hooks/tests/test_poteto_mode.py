@@ -137,5 +137,92 @@ class PotetoModeTest(unittest.TestCase):
         self.assertLess(len(self.context(self.hook("작업 " * 10000))), 1000)
 
 
+class AntigravityPotetoModeTest(unittest.TestCase):
+    def setUp(self):
+        self.scratch = tempfile.TemporaryDirectory(prefix="lstack-agy-mode-")
+        self.addCleanup(self.scratch.cleanup)
+        self.root = Path(self.scratch.name)
+        self.data = self.root / "data"
+        self.artifacts = self.root / "artifacts"
+        self.plugin = ROOT.parent / "harness" / "pstack" / "antigravity"
+        self.env = {**os.environ, "PLUGIN_ROOT": str(self.plugin), "PLUGIN_DATA": str(self.data)}
+
+    def hook(self, prompt="", conversation="conv-a", event="PreInvocation", invocation_num=0, env=None, artifact_dir=None):
+        payload = {"hookEventName": event, "conversationId": conversation, "lastUserInput": prompt}
+        if event == "PreInvocation" and invocation_num is not None:
+            payload["invocationNum"] = invocation_num
+        if artifact_dir is not None:
+            payload["artifactDirectoryPath"] = str(artifact_dir)
+        manifest = json.loads((self.plugin / "hooks.json").read_text())
+        command = manifest["lstack-poteto-mode"][event][0]["command"]
+        result = subprocess.run(
+            command,
+            shell=True,
+            cwd=self.plugin,
+            input=json.dumps(payload),
+            text=True,
+            capture_output=True,
+            env=env or self.env,
+            check=True,
+        )
+        self.assertEqual(result.stderr, "")
+        return json.loads(result.stdout)
+
+    def injected(self, result):
+        return result["injectSteps"][0]["systemMessage"]
+
+    def test_new_conversation_is_off_and_returns_empty_object(self):
+        self.assertEqual(self.hook("관련 코드를 조사해줘"), {})
+        self.assertEqual(self.hook(event="SessionStart"), {})
+        self.assertFalse(self.data.exists())
+
+    def test_enable_persists_only_on_turn_start_and_restores_on_session_start(self):
+        on = self.injected(self.hook("poteto 모드 켜줘"))
+        self.assertIn("is ON", on["systemMessage"])
+        self.assertIn("mode-control request", on["systemMessage"])
+        self.assertEqual(on["metadata"]["user_markdown"], "Poteto 모드 켜짐")
+
+        followup = self.injected(self.hook("이제 구현해줘", invocation_num=0))
+        self.assertIn("is ON", followup["systemMessage"])
+        self.assertIn(str(self.plugin / "skills/poteto-mode/SKILL.md"), followup["systemMessage"])
+        self.assertNotIn("metadata", followup)
+
+        # Follow-up model calls inside the same turn must not re-inject.
+        self.assertEqual(self.hook("이제 구현해줘", invocation_num=1), {})
+        self.assertEqual(self.hook("이제 구현해줘", invocation_num=2), {})
+
+        # Proto3 omits default zero; missing invocationNum is treated as turn start (0).
+        omitted_zero = self.injected(self.hook("계속 진행해줘", invocation_num=None))
+        self.assertIn("is ON", omitted_zero["systemMessage"])
+
+        resumed = self.injected(self.hook(event="SessionStart"))
+        self.assertIn("is ON", resumed["systemMessage"])
+
+    def test_off_and_slash_status_commands_work(self):
+        self.hook("/poteto-mode on")
+        status = self.injected(self.hook("/pstack:poteto-mode status"))
+        self.assertEqual(status["metadata"]["user_markdown"], "Poteto 모드 켜짐")
+        off = self.injected(self.hook("poteto 모드 꺼줘"))
+        self.assertIn("is OFF", off["systemMessage"])
+        self.assertEqual(off["metadata"]["user_markdown"], "Poteto 모드 꺼짐")
+        self.assertEqual(self.hook("다음 작업"), {})
+
+    def test_falls_back_to_artifact_scratch_when_plugin_data_absent(self):
+        env = dict(self.env)
+        env.pop("PLUGIN_DATA")
+        on = self.injected(self.hook("poteto mode on", env=env, artifact_dir=self.artifacts))
+        self.assertIn("is ON", on["systemMessage"])
+        followup = self.injected(self.hook("구현해줘", env=env, artifact_dir=self.artifacts))
+        self.assertIn("is ON", followup["systemMessage"])
+        self.assertTrue(any((self.artifacts / "scratch" / "lstack").rglob("*.enabled")))
+
+    def test_missing_storage_reports_current_turn_only(self):
+        env = dict(self.env)
+        env.pop("PLUGIN_DATA")
+        result = self.injected(self.hook("poteto mode on", env=env))
+        self.assertIn("current-turn-only", result["systemMessage"])
+        self.assertIn("저장할 수 없습니다", result["metadata"]["user_markdown"])
+
+
 if __name__ == "__main__":
     unittest.main()
