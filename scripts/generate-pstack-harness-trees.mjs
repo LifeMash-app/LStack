@@ -102,7 +102,10 @@ const TARGETS = [
       const text = entry.bytes
         .toString("utf8")
         .replace(/^is_background:\s*true\n/m, "")
-        .replace(/^model:\s*.*\n/m, "model: inherit\n")
+        .replace(
+          /^model:\s*.*\n/m,
+          "subagent: true\nmainAgent: false\ntools: [read_file, edit_file, write_file, run_command, manage_task, search_web]\n",
+        )
         .replace(
           "search `~/.cursor/plugins/` for a file whose path ends in `skills/poteto-mode/SKILL.md`. If more than one file matches, use the copy whose `.cursor-plugin/plugin.json` has the highest `version`.",
           "search `~/.gemini/config/plugins/` or `.agents/plugins/` for a file whose path ends in `skills/poteto-mode/SKILL.md`. If more than one file matches, use the copy whose `plugin.json` has the highest `version`.",
