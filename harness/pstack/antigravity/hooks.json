@@ -1,0 +1,18 @@
+{
+  "lstack-poteto-mode": {
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "python3 ./hooks/poteto_mode.py",
+        "timeout": 5
+      }
+    ],
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "python3 ./hooks/poteto_mode.py",
+        "timeout": 5
+      }
+    ]
+  }
+}
